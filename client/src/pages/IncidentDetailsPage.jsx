@@ -10,7 +10,6 @@ import ActivityTimeline from '../components/incidents/ActivityTimeline'
 import { SeverityBadge, StatusBadge } from '../components/incidents/Badges'
 import IncidentActionDialog from '../components/incidents/IncidentActionDialog'
 import { useAuth } from '../context/contexts'
-import { useEngineers } from '../hooks/useEngineers'
 import { useResource } from '../hooks/useResource'
 import { formatDate, incidentActions, personLabel } from '../utils/domain'
 
@@ -23,7 +22,6 @@ function Details({ id }) {
   const [action, setAction] = useState(null)
   const fetchIncident = useCallback((signal) => getIncident(id, signal), [id])
   const { data: incident, loading, error, reload } = useResource(fetchIncident)
-  const engineers = useEngineers(Boolean(incident))
 
   if (loading) return <div className="panel"><LoadingSkeleton label="Loading incident" /></div>
   if (error && ![400, 404].includes(errorStatus(error))) return <div className="panel"><ErrorState error={error} retry={reload} /></div>
@@ -34,7 +32,7 @@ function Details({ id }) {
   )
 
   const available = incidentActions(incident, user)
-  const person = (value, fallback) => personLabel(value, user, engineers.data, fallback)
+  const person = (value, empty) => personLabel(value, user, empty)
   function refresh() {
     setAction(null)
     reload()
@@ -70,7 +68,7 @@ function Details({ id }) {
             <div><dt>Status</dt><dd><StatusBadge value={incident.status} /></dd></div>
             <div><dt>Affected service</dt><dd>{incident.affectedService}</dd></div>
             <div><dt>Reported by</dt><dd>{person(incident.reportedBy)}</dd></div>
-            <div><dt>Assigned engineer</dt><dd>{person(incident.assignedTo)}</dd></div>
+            <div><dt>Assigned engineer</dt><dd>{person(incident.assignedTo, 'Unassigned')}</dd></div>
             <div><dt>Created</dt><dd><Timestamp value={incident.createdAt} /></dd></div>
             <div><dt>Updated</dt><dd><Timestamp value={incident.updatedAt} /></dd></div>
             {incident.resolvedAt && <div><dt>Resolved</dt><dd><Timestamp value={incident.resolvedAt} /></dd></div>}
@@ -78,7 +76,7 @@ function Details({ id }) {
           </dl>
         </section>
       </div>
-      {action && <IncidentActionDialog action={action} incident={incident} engineers={engineers} onClose={() => setAction(null)} onRefresh={refresh} />}
+      {action && <IncidentActionDialog action={action} incident={incident} onClose={() => setAction(null)} onRefresh={refresh} />}
     </>
   )
 }

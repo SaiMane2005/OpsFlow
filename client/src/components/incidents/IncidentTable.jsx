@@ -4,7 +4,7 @@ import { useAuth } from '../../context/contexts'
 import { formatDate, personLabel } from '../../utils/domain'
 import { SeverityBadge, StatusBadge } from './Badges'
 
-export default function IncidentTable({ incidents, engineers, label = 'Incidents' }) {
+export default function IncidentTable({ incidents, label = 'Incidents' }) {
   const { user } = useAuth()
   return (
     <div className="table-scroll" role="region" aria-label={label} tabIndex={0}>
@@ -16,7 +16,7 @@ export default function IncidentTable({ incidents, engineers, label = 'Incidents
         </tr></thead>
         <tbody>{incidents.map((incident) => {
           const to = '/incidents/' + incident.incidentId
-          const assignee = personLabel(incident.assignedTo, user, engineers)
+          const assignee = personLabel(incident.assignedTo, user, 'Unassigned')
           return (
             <tr key={incident._id}>
               <td className="incident-cell"><Link to={to}>{incident.title}</Link><span className="incident-id">{incident.incidentId}</span></td>

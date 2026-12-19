@@ -1,8 +1,9 @@
 import mongoose from "mongoose";
-import { ROLES, STATUSES } from "../constants/domain.js";
+import { ACCOUNT_STATUSES, ROLES, STATUSES } from "../constants/domain.js";
 import Incident from "../models/Incident.js";
 import User from "../models/User.js";
 import AppError from "../utils/AppError.js";
+import { summaryUserRefs } from "./incidentUserRefs.js";
 
 const nextStatus = {
   [STATUSES.OPEN]: STATUSES.IN_PROGRESS,
@@ -44,6 +45,7 @@ export async function listIncidents({ search, severity, status, assignedToMe, pa
   const direction = sort === "oldest" ? 1 : -1;
   const [incidents, total] = await Promise.all([
     Incident.find(filter).select("-activityHistory")
+      .populate(summaryUserRefs)
       .sort({ createdAt: direction, _id: direction }).skip((page - 1) * limit).limit(limit),
     Incident.countDocuments(filter),
   ]);
@@ -60,6 +62,7 @@ export async function assignIncident(id, { assignedTo }, actor) {
   const engineer = await User.findById(assignedTo);
   if (!engineer) throw new AppError("Assignee not found", 404);
   if (engineer.role !== ROLES.ENGINEER) throw new AppError("Assignee must be an engineer", 400);
+  if (engineer.status !== ACCOUNT_STATUSES.APPROVED) throw new AppError("Assignee must be an approved engineer", 400);
   if (engineer._id.equals(incident.assignedTo)) return incident;
 
   incident.activityHistory.push({

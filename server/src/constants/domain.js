@@ -1,4 +1,5 @@
 export const ROLES = { ADMIN: "ADMIN", ENGINEER: "ENGINEER" };
+export const ACCOUNT_STATUSES = { PENDING: "PENDING", APPROVED: "APPROVED", REJECTED: "REJECTED" };
 export const SEVERITIES = ["P1", "P2", "P3", "P4"];
 export const STATUSES = {
   OPEN: "OPEN",

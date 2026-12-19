@@ -1,14 +1,15 @@
 import * as incidents from "../services/incidentService.js";
 import { getStats } from "../services/dashboardService.js";
+import { detailUserRefs } from "../services/incidentUserRefs.js";
 
-async function sendWithActivityActors(res, incident) {
-  await incident.populate("activityHistory.actor", "_id name");
-  res.json({ success: true, data: incident });
+async function sendIncident(res, incident, status = 200) {
+  await incident.populate(detailUserRefs);
+  res.status(status).json({ success: true, data: incident });
 }
 
 export async function create(req, res) {
   const data = await incidents.createIncident(req.validated.body, req.user);
-  res.status(201).json({ success: true, data });
+  await sendIncident(res, data, 201);
 }
 
 export async function list(req, res) {
@@ -18,17 +19,17 @@ export async function list(req, res) {
 
 export async function detail(req, res) {
   const data = await incidents.getIncident(req.validated.params.id);
-  await sendWithActivityActors(res, data);
+  await sendIncident(res, data);
 }
 
 export async function assign(req, res) {
   const data = await incidents.assignIncident(req.validated.params.id, req.validated.body, req.user);
-  await sendWithActivityActors(res, data);
+  await sendIncident(res, data);
 }
 
 export async function status(req, res) {
   const data = await incidents.changeStatus(req.validated.params.id, req.validated.body, req.user);
-  await sendWithActivityActors(res, data);
+  await sendIncident(res, data);
 }
 
 export async function stats(req, res) {

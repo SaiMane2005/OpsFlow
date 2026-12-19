@@ -13,11 +13,11 @@ export default function AuthProvider({ children }) {
     setSession({ user: null, expired: true })
   }), [])
 
-  async function authenticate(mode, values) {
+  async function authenticate(values) {
     if (busy.current) return
     busy.current = true
     try {
-      const user = await startSession(mode, values)
+      const user = await startSession(values)
       advanceSession()
       setSession({ user })
     } finally {

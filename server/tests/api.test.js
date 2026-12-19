@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server-core";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import { createApp } from "../src/app.js";
 import { connectDatabase, disconnectDatabase } from "../src/config/database.js";
@@ -32,6 +33,20 @@ function write(agent, method, path, body = {}) {
   return agent[method](api + path).set(csrf).send(body);
 }
 
+function review(id, status, agent = admin) {
+  return write(agent, "patch", `/users/${id}/status`, { status });
+}
+
+function login(agent, email) {
+  return write(agent, "post", "/auth/login", { email, password });
+}
+
+function testToken(id, claims = { tokenVersion: 0 }, expiresIn = 60) {
+  return jwt.sign(claims, config.JWT_SECRET, {
+    algorithm: "HS256", subject: id, issuer: "opsflow", audience: "opsflow-api", expiresIn,
+  });
+}
+
 function report(title = "Gateway outage", severity = "P1", agent = engineer) {
   return write(agent, "post", "/incidents", {
     title, description: "Requests failed", affectedService: "Gateway", severity,
@@ -55,6 +70,8 @@ beforeAll(async () => {
     name: "Engineer", email: "engineer@example.test", password,
   }).expect(201);
   engineerId = body.data._id;
+  await review(engineerId, "APPROVED").expect(200);
+  await login(engineer, "engineer@example.test").expect(200);
 }, 180000);
 
 afterEach(async () => {
@@ -70,7 +87,7 @@ afterAll(async () => {
 });
 
 describe("Authentication API", () => {
-  it("registers a normalized engineer, hashes the password and supports login and logout", async () => {
+  it("registers a normalized engineer with a hashed password and requires approval before sign-in", async () => {
     const agent = request.agent(app);
     const registration = await write(agent, "post", "/auth/register", {
       name: "  New Engineer ",
@@ -78,17 +95,30 @@ describe("Authentication API", () => {
       password,
     }).expect(201);
 
-    expect(registration.body.data).toMatchObject({ name: "New Engineer", email: "new@example.test", role: "ENGINEER" });
+    expect(registration.body.data).toMatchObject({
+      name: "New Engineer", email: "new@example.test", role: "ENGINEER", status: "PENDING",
+    });
     expect(registration.body.data).not.toHaveProperty("passwordHash");
-    expect(registration.headers["set-cookie"][0]).toMatch(/HttpOnly.*SameSite=Lax/);
+    expect(registration.body.data).not.toHaveProperty("tokenVersion");
+    expect(registration.headers["set-cookie"]).toBeUndefined();
     const storedUser = await User.findById(registration.body.data._id).select("+passwordHash");
     expect(storedUser.passwordHash).toMatch(/^\$2[ab]\$/);
-    await agent.get(api + "/auth/me").expect(200);
-    await write(agent, "post", "/auth/logout").expect(200);
     await agent.get(api + "/auth/me").expect(401);
+    await agent.get(api + "/incidents").expect(401);
+    await login(agent, "NEW@example.test").expect(403).expect(({ body }) => {
+      expect(body.message).toMatch(/pending administrator approval/);
+    });
+    const cookie = "opsflow_session=" + testToken(storedUser.id);
+    await agent.get(api + "/dashboard/stats").set("Cookie", cookie).expect(401);
 
-    const login = await write(agent, "post", "/auth/login", { email: "NEW@example.test", password }).expect(200);
-    expect(login.body.data).not.toHaveProperty("passwordHash");
+    const { body } = await review(storedUser.id, "APPROVED").expect(200);
+    expect(body.data).toEqual({
+      _id: storedUser.id, name: "New Engineer", email: "new@example.test", status: "APPROVED", createdAt: registration.body.data.createdAt,
+    });
+    await agent.get(api + "/incidents").set("Cookie", cookie).expect(401);
+    const signedIn = await login(agent, "NEW@example.test").expect(200);
+    expect(signedIn.body.data).not.toHaveProperty("passwordHash");
+    expect(signedIn.headers["set-cookie"][0]).toMatch(/HttpOnly.*SameSite=Lax/);
     await agent.get(api + "/auth/me").expect(200);
   });
 
@@ -109,14 +139,21 @@ describe("Authentication API", () => {
     expect(wrong.body).toEqual(unknown.body);
   });
 
-  it("requires authentication and rejects role escalation", async () => {
+  it("requires authentication and rejects role and status escalation", async () => {
     const client = request(app);
     await client.get(api + "/incidents").expect(401);
     await client.get(api + "/dashboard/stats").expect(401);
+    await client.get(api + "/users/pending").expect(401);
     await write(client, "post", "/auth/register", {
       name: "Attempt", email: "attempt@example.test", password, role: "ADMIN",
     }).expect(400);
+    await write(client, "post", "/auth/register", {
+      name: "Attempt", email: "attempt@example.test", password, status: "APPROVED",
+    }).expect(400);
+    await review(engineerId, "APPROVED", client).expect(401);
     await engineer.get(api + "/users").expect(403);
+    await engineer.get(api + "/users/pending").expect(403);
+    await review(engineerId, "APPROVED", engineer).expect(403);
     const { body } = await admin.get(api + "/users").expect(200);
     expect(body.data).toEqual(expect.arrayContaining([expect.objectContaining({ _id: engineerId })]));
     expect(body.data.every((user) => user.role === "ENGINEER" && !("passwordHash" in user))).toBe(true);
@@ -135,6 +172,75 @@ describe("Authentication API", () => {
       await write(client, "post", "/auth/login", { email: "invalid" }).expect(400);
     }
     await write(client, "post", "/auth/login", { email: "invalid" }).expect(429);
+  });
+
+  it("throttles the same normalized account across IPs for a bounded window", async () => {
+    const client = request(createApp({ ...config, TRUST_PROXY_HOPS: 1 }));
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      await write(client, "post", "/auth/login", { email: "throttled@example.test", password })
+        .set("X-Forwarded-For", `192.0.2.${attempt}`).expect(401);
+    }
+    const blocked = await write(client, "post", "/auth/login", { email: " THROTTLED@example.test ", password })
+      .set("X-Forwarded-For", "192.0.2.10").expect(429);
+    expect(Number(blocked.headers["retry-after"])).toBeGreaterThan(0);
+    expect(Number(blocked.headers["retry-after"])).toBeLessThanOrEqual(300);
+    await write(client, "post", "/auth/login", { email: "different@example.test", password })
+      .set("X-Forwarded-For", "192.0.2.10").expect(401);
+  });
+
+  it("allows only admins to decide pending accounts and prevents rejected sign-in and assignment", async () => {
+    const agent = request.agent(app);
+    const { body: { data: pending } } = await write(agent, "post", "/auth/register", {
+      name: "Awaiting Review", email: "rejected@example.test", password,
+    }).expect(201);
+    const { body } = await admin.get(api + "/users/pending").expect(200);
+    expect(body.data).toContainEqual({
+      _id: pending._id, name: pending.name, email: pending.email, status: "PENDING", createdAt: pending.createdAt,
+    });
+    const directory = await admin.get(api + "/users").expect(200);
+    expect(directory.body.data.some(({ _id }) => _id === pending._id)).toBe(false);
+    const { body: { data: incident } } = await report().expect(201);
+    const assign = () => write(admin, "patch", `/incidents/${incident._id}/assign`, { assignedTo: pending._id });
+    await assign().expect(400);
+    await review(pending._id, "APPROVED", engineer).expect(403);
+    await write(admin, "patch", `/users/${pending._id}/status`, { status: "APPROVED", role: "ADMIN" }).expect(400);
+    await admin.patch(`${api}/users/${pending._id}/status`).send({ status: "APPROVED" }).expect(403);
+    const rejected = await review(pending._id, "REJECTED").expect(200);
+    expect(rejected.body.data.status).toBe("REJECTED");
+    await review(pending._id, "APPROVED").expect(409);
+    await review(adminId, "REJECTED").expect(409);
+    await login(agent, pending.email).expect(403).expect(({ body: result }) => {
+      expect(result.message).toMatch(/rejected/);
+    });
+    await agent.get(api + "/incidents").set("Cookie", "opsflow_session=" + testToken(pending._id, { tokenVersion: 1 })).expect(401);
+    await assign().expect(400);
+  });
+
+  it("rejects invalid, expired, and unversioned JWTs", async () => {
+    const client = request(app);
+    for (const token of ["invalid-token", testToken(engineerId, { tokenVersion: 1 }, -1), testToken(engineerId, {})]) {
+      await client.get(api + "/incidents").set("Cookie", "opsflow_session=" + token).expect(401);
+    }
+  });
+
+  it("invalidates all current sessions on logout and leaves newer sessions valid on stale logout", async () => {
+    const first = request.agent(app);
+    const second = request.agent(app);
+    const email = "signout@example.test";
+    const { body: { data } } = await write(first, "post", "/auth/register", { name: "Logout User", email, password }).expect(201);
+    await review(data._id, "APPROVED").expect(200);
+    const initial = await login(first, email).expect(200);
+    const oldCookie = initial.headers["set-cookie"][0].split(";")[0];
+    await login(second, email).expect(200);
+    await second.get(api + "/auth/me").expect(200);
+    const logout = await write(first, "post", "/auth/logout").expect(200);
+    expect(logout.headers["set-cookie"][0]).toMatch(/^opsflow_session=; Path=\/; Expires=.*1970.*HttpOnly; SameSite=Lax/);
+    await first.get(api + "/auth/me").expect(401);
+    await second.get(api + "/auth/me").expect(401);
+    await request(app).get(api + "/auth/me").set("Cookie", oldCookie).expect(401);
+    await login(first, email).expect(200);
+    await write(request(app), "post", "/auth/logout").set("Cookie", oldCookie).expect(200);
+    await first.get(api + "/auth/me").expect(200);
   });
 
   it("sets a Secure host-only cookie in production", async () => {
@@ -169,25 +275,61 @@ describe("Authentication API", () => {
     env.ADMIN_EMAIL = "seeded-admin@example.test";
     const { stdout } = await run(process.execPath, args, { env });
     expect(stdout).toContain("Administrator created");
-    const { body } = await write(request(app), "post", "/auth/login", {
+    const { body } = await write(request(createApp(config)), "post", "/auth/login", {
       email: env.ADMIN_EMAIL, password,
     }).expect(200);
     expect(body.data.role).toBe("ADMIN");
+    expect(body.data.status).toBe("APPROVED");
   });
+
+  it("migrates only allowlisted legacy accounts and preserves their credentials", async () => {
+    const legacyEmail = "legacy-approved@example.test";
+    const ignoreEmail = "legacy-unreviewed@example.test";
+    const legacyId = new mongoose.Types.ObjectId();
+    const ignoreId = new mongoose.Types.ObjectId();
+    const { passwordHash } = await User.findById(adminId).select("+passwordHash");
+    await User.collection.insertMany([
+      { _id: legacyId, email: legacyEmail, name: "Legacy Operator", role: "ADMIN", passwordHash },
+      { _id: ignoreId, email: ignoreEmail, name: "Unreviewed Engineer", role: "ENGINEER", passwordHash },
+    ]);
+    const env = {
+      NODE_ENV: "test", CLIENT_URL: origin, MONGODB_URI: mongo.getUri("opsflow_api_test"),
+      JWT_SECRET: config.JWT_SECRET,
+      SystemRoot: process.env.SystemRoot,
+    };
+    const script = "src/migrateApprovedUsers.js";
+    const client = request(createApp(config));
+    await login(client, legacyEmail).expect(403);
+    const dryRun = await run(process.execPath, [script, legacyEmail], { env });
+    expect(dryRun.stdout).toContain("1 legacy");
+    expect(await User.collection.findOne({ _id: legacyId })).not.toHaveProperty("status");
+    await expect(run(process.execPath, [script, "--apply", legacyEmail, "missing@example.test"], { env }))
+      .rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("Apply refused") });
+    expect(await User.collection.findOne({ _id: legacyId })).not.toHaveProperty("status");
+    await run(process.execPath, [script, "--apply", legacyEmail], { env });
+    const repeat = await run(process.execPath, [script, "--apply", legacyEmail], { env });
+    expect(repeat.stdout).toContain("Approved 0 legacy account(s)");
+    expect(await User.collection.findOne({ _id: legacyId })).toMatchObject({
+      status: "APPROVED", role: "ADMIN", tokenVersion: 1, passwordHash,
+    });
+    expect(await User.collection.findOne({ _id: ignoreId })).not.toHaveProperty("status");
+    await login(client, legacyEmail).expect(200);
+    await login(client, ignoreEmail).expect(403);
+  }, 15000);
 });
 
 describe("Incidents API", () => {
   it("creates an incident and retrieves it by either identifier", async () => {
     const { body: { data } } = await report().expect(201);
-    expect(data).toMatchObject({ status: "OPEN", reportedBy: engineerId, assignedTo: null });
+    const reporter = { _id: engineerId, name: "Engineer" };
+    expect(data).toMatchObject({ status: "OPEN", assignedTo: null });
+    expect(data.reportedBy).toEqual(reporter);
     expect(data.incidentId).toMatch(/^INC-[A-F0-9]{24}$/);
-    expect(data.activityHistory).toMatchObject([{ type: "CREATED", actor: engineerId }]);
+    expect(data.activityHistory[0].type).toBe("CREATED");
+    expect(data.activityHistory[0].actor).toEqual(reporter);
     await admin.get(`${api}/incidents/${data._id}`).expect(200);
     const detail = await engineer.get(`${api}/incidents/${data.incidentId}`).expect(200);
-    expect(detail.body.data).toEqual({
-      ...data,
-      activityHistory: [{ ...data.activityHistory[0], actor: { _id: engineerId, name: "Engineer" } }],
-    });
+    expect(detail.body.data).toEqual(data);
   });
 
   it("limits assignment to admins and requires an existing engineer", async () => {
@@ -197,10 +339,13 @@ describe("Incidents API", () => {
     await write(admin, "patch", path, { assignedTo: new mongoose.Types.ObjectId().toString() }).expect(404);
     await write(admin, "patch", path, { assignedTo: adminId }).expect(400);
     const assigned = await write(admin, "patch", path, { assignedTo: engineerId }).expect(200);
-    expect(assigned.body.data.activityHistory.at(-1)).toMatchObject({
-      type: "ASSIGNED", assignee: engineerId,
-    });
-    expect(assigned.body.data.activityHistory.at(-1).actor).toEqual({ _id: adminId, name: "Operator" });
+    const activity = assigned.body.data.activityHistory.at(-1);
+    const assignee = { _id: engineerId, name: "Engineer" };
+    expect(activity.type).toBe("ASSIGNED");
+    expect(activity.previousAssignee).toBeNull();
+    expect(activity.assignee).toEqual(assignee);
+    expect(activity.actor).toEqual({ _id: adminId, name: "Operator" });
+    expect(assigned.body.data.assignedTo).toEqual(assignee);
   });
 
   it("exposes only the assigning administrator's ID and name to engineers", async () => {
@@ -223,6 +368,49 @@ describe("Incidents API", () => {
     expect(updated.body.data.activityHistory[0].actor).toBeNull();
   });
 
+  it("distinguishes missing user references from unassigned incidents across API views", async () => {
+    const { body: { data: unassigned } } = await report("Unassigned incident").expect(201);
+    const path = (await assignedIncident()).replace("/status", "");
+    const id = path.split("/").at(-1);
+    const missingId = new mongoose.Types.ObjectId();
+    await Incident.updateOne({ _id: id }, {
+      $set: {
+        reportedBy: missingId, assignedTo: missingId,
+        "activityHistory.1.previousAssignee": missingId, "activityHistory.1.assignee": missingId,
+      },
+    });
+    const deletedAssignee = { _id: String(missingId), name: null };
+    const { body: { data } } = await engineer.get(api + path).expect(200);
+    expect(data.reportedBy).toBeNull();
+    expect(data.assignedTo).toEqual(deletedAssignee);
+    expect(data.activityHistory[1].previousAssignee).toEqual(deletedAssignee);
+    expect(data.activityHistory[1].assignee).toBeNull();
+
+    const list = await engineer.get(api + "/incidents").expect(200);
+    const dashboard = await engineer.get(api + "/dashboard/stats").expect(200);
+    for (const rows of [list.body.data, dashboard.body.data.recentIncidents]) {
+      expect(rows.find(({ _id }) => _id === id).assignedTo).toEqual(deletedAssignee);
+      expect(rows.find(({ _id }) => _id === unassigned._id).assignedTo).toBeNull();
+    }
+    const mine = await engineer.get(api + "/incidents?assignedToMe=true").expect(200);
+    expect(mine.body.data).toEqual([]);
+  });
+
+  it("batches display-name queries for multiple incidents", async () => {
+    await assignedIncident();
+    await assignedIncident();
+    const userLookup = vi.spyOn(User.collection, "find");
+    try {
+      await engineer.get(api + "/incidents").expect(200);
+      expect(userLookup).toHaveBeenCalledTimes(2);
+      userLookup.mockClear();
+      await engineer.get(api + "/dashboard/stats").expect(200);
+      expect(userLookup).toHaveBeenCalledTimes(1);
+    } finally {
+      userLookup.mockRestore();
+    }
+  });
+
   it("enforces lifecycle permissions, transition order, resolution notes and closure", async () => {
     const { body: { data } } = await report().expect(201);
     const base = `/incidents/${data._id}`;
@@ -231,15 +419,44 @@ describe("Incidents API", () => {
     await write(engineer, "patch", base + "/status", { status: "RESOLVED", resolutionNotes: "Fixed" }).expect(409);
     await write(engineer, "patch", base + "/status", { status: "IN_PROGRESS" }).expect(200);
     await write(engineer, "patch", base + "/status", { status: "RESOLVED" }).expect(400);
+    await write(engineer, "patch", base + "/status", { status: "RESOLVED", resolutionNotes: " \t\n " }).expect(400);
     const resolved = await write(engineer, "patch", base + "/status", { status: "RESOLVED", resolutionNotes: "Fixed" }).expect(200);
     expect(resolved.body.data.resolvedAt).toBeTruthy();
     expect(resolved.body.data.activityHistory.at(-1).actor).toEqual({ _id: engineerId, name: "Engineer" });
+    expect(resolved.body.data.assignedTo).toEqual({ _id: engineerId, name: "Engineer" });
     await write(engineer, "patch", base + "/status", { status: "CLOSED" }).expect(403);
     const closed = await write(admin, "patch", base + "/status", { status: "CLOSED" }).expect(200);
     expect(closed.body.data.closedAt).toBeTruthy();
     expect(closed.body.data.activityHistory).toHaveLength(5);
     await write(admin, "patch", base + "/assign", { assignedTo: engineerId }).expect(409);
     await write(admin, "patch", base + "/status", { status: "OPEN" }).expect(409);
+  });
+
+  it("prevents a previous assignee from changing status after reassignment", async () => {
+    const nextEngineer = request.agent(createApp(config));
+    const email = "reassigned@example.test";
+    const { body: { data } } = await write(nextEngineer, "post", "/auth/register", { name: "Next Engineer", email, password }).expect(201);
+    await review(data._id, "APPROVED").expect(200);
+    await login(nextEngineer, email).expect(200);
+    const path = await assignedIncident();
+    const assignee = { _id: data._id, name: "Next Engineer" };
+    const previousAssignee = { _id: engineerId, name: "Engineer" };
+    const result = await write(admin, "patch", path.replace("/status", "/assign"), { assignedTo: data._id }).expect(200);
+    const assignment = result.body.data.activityHistory.at(-1);
+    expect(assignment.assignee).toEqual(assignee);
+    expect(assignment.previousAssignee).toEqual(previousAssignee);
+
+    await engineer.get(api + "/users").expect(403);
+    const all = await engineer.get(api + "/incidents").expect(200);
+    const mine = await nextEngineer.get(api + "/incidents?assignedToMe=true").expect(200);
+    for (const response of [all, mine]) {
+      expect(response.body.data[0].assignedTo).toEqual(assignee);
+      expect(response.body.data[0].reportedBy).toEqual(previousAssignee);
+    }
+    const dashboard = await engineer.get(api + "/dashboard/stats").expect(200);
+    expect(dashboard.body.data.recentIncidents[0].assignedTo).toEqual(assignee);
+    await write(engineer, "patch", path, { status: "IN_PROGRESS" }).expect(403);
+    await write(nextEngineer, "patch", path, { status: "IN_PROGRESS" }).expect(200);
   });
 
   it("rejects competing status updates without duplicating history", async () => {

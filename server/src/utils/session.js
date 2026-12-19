@@ -9,11 +9,11 @@ export function createSession(config) {
   const cookieOptions = { httpOnly: true, secure: production, sameSite: "lax", path: "/" };
 
   return {
-    issue(res, userId) {
-      const token = jwt.sign({}, config.JWT_SECRET, {
+    issue(res, user) {
+      const token = jwt.sign({ tokenVersion: user.tokenVersion }, config.JWT_SECRET, {
         ...tokenOptions,
         algorithm: "HS256",
-        subject: String(userId),
+        subject: user.id,
         expiresIn: duration,
       });
       res.cookie(name, token, { ...cookieOptions, maxAge: duration * 1000 });
@@ -30,8 +30,10 @@ export function createSession(config) {
           ...tokenOptions,
           algorithms: ["HS256"],
         });
-        return typeof payload.sub === "string" && /^[a-f0-9]{24}$/i.test(payload.sub)
-          ? payload.sub
+        const { sub, exp, tokenVersion } = payload;
+        return typeof sub === "string" && /^[a-f0-9]{24}$/i.test(sub)
+          && Number.isSafeInteger(exp) && Number.isSafeInteger(tokenVersion) && tokenVersion >= 0
+          ? { userId: sub, tokenVersion }
           : null;
       } catch {
         return null;

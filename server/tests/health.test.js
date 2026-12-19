@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import request from "supertest";
 
 import app from "../src/app.js";
+import { readEnv } from "../src/config/env.js";
 
 describe("Health Check API", () => {
 
@@ -130,4 +131,23 @@ describe("Health Check API", () => {
     ).toBe("true");
   });
 
+  it("does not grant credentialed CORS access to untrusted origins", async () => {
+    const origin = "https://untrusted.example.test";
+    const response = await request(app).get("/api/v1/health").set("Origin", origin).expect(200);
+    expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(response.headers["access-control-allow-credentials"]).toBeUndefined();
+    const preflight = await request(app).options("/api/v1/incidents")
+      .set("Origin", origin).set("Access-Control-Request-Method", "POST")
+      .set("Access-Control-Request-Headers", "X-CSRF-Protection");
+    expect(preflight.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  it("rejects invalid startup configuration and requires HTTPS in production", () => {
+    expect(() => readEnv({ NODE_ENV: "development", PORT: "invalid", JWT_SECRET: "short" }))
+      .toThrow(/PORT.*MONGODB_URI.*JWT_SECRET|PORT.*JWT_SECRET.*MONGODB_URI/);
+    expect(() => readEnv({
+      NODE_ENV: "production", CLIENT_URL: "http://localhost:5173",
+      MONGODB_URI: "mongodb://localhost:27017/config_test", JWT_SECRET: "x".repeat(32),
+    })).toThrow(/CLIENT_URL/);
+  });
 });

@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { ArrowRight, CheckCircle2, CircleDot, Eye, EyeOff, Timer } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 import { errorMessage } from '../api/client'
+import { registerAccount } from '../api/resources'
 import Button from '../components/common/Button'
 import { Input } from '../components/common/Fields'
 import Brand from '../components/layout/Brand'
@@ -28,6 +29,7 @@ export default function AuthPage({ register = false }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [fields, setFields] = useState({})
+  const [registered, setRegistered] = useState(false)
   const action = register ? 'Create account' : 'Sign in'
 
   async function submit(event) {
@@ -46,7 +48,12 @@ export default function AuthPage({ register = false }) {
     setBusy(true)
     const credentials = { email: input.email.trim().toLowerCase(), password: input.password }
     try {
-      await authenticate(register ? 'register' : 'login', register ? { ...credentials, name: input.name.trim() } : credentials)
+      if (register) {
+        await registerAccount({ ...credentials, name: input.name.trim() })
+        setRegistered(true)
+      } else {
+        await authenticate(credentials)
+      }
     } catch (failure) {
       setError(errorMessage(failure))
     } finally {
@@ -73,20 +80,22 @@ export default function AuthPage({ register = false }) {
       <section className="auth-main">
         <div className="auth-form">
           <div className="auth-mobile-brand"><Brand /></div>
-          <h1>{register ? 'Create your account' : 'Sign in to OpsFlow'}</h1>
-          <p>{register ? 'Register for an engineer account.' : 'Access your incident management workspace.'}</p>
+          <h1>{registered ? 'Request submitted' : register ? 'Create your account' : 'Sign in to OpsFlow'}</h1>
+          {registered
+            ? <div className="notice" role="status">Your account is pending administrator approval. You can sign in after your request is approved.</div>
+            : <p>{register ? 'Request an engineer account.' : 'Access your incident management workspace.'}</p>}
           {!register && expired && <div className="notice" role="status">Your session expired. Sign in to continue.</div>}
           {error && <div className="notice danger" role="alert">{error}</div>}
-          <form noValidate onSubmit={submit} ref={form} className="form-stack">
+          {!registered && <form noValidate onSubmit={submit} ref={form} className="form-stack">
             {register && <Input label="Full name" name="name" autoComplete="name" placeholder="Jane Smith" required error={fields.name} />}
             <Input label="Email address" type="email" name="email" autoComplete="email" placeholder="you@example.com" required error={fields.email} />
             <PasswordField label="Password" name="password" autoComplete={register ? 'new-password' : 'current-password'} error={fields.password}
               hint={register ? 'At least 12 characters and at most 72 UTF-8 bytes. Some characters use more than one byte.' : undefined} />
             {register && <PasswordField label="Confirm password" name="confirm" autoComplete="new-password" error={fields.confirm} />}
             <Button type="submit" busy={busy} className="auth-submit">{busy ? (register ? 'Creating account…' : 'Signing in…') : action}</Button>
-          </form>
+          </form>}
           <p className="auth-switch">
-            {register ? 'Already have an account?' : 'New to OpsFlow?'}{' '}
+            {!registered && (register ? 'Already have an account? ' : 'New to OpsFlow? ')}
             {busy ? <span>{register ? 'Sign in' : 'Create an account'}</span> : (
               <Link to={register ? '/login' : '/register'} state={location.state}>{register ? 'Sign in' : 'Create an account'}</Link>
             )}

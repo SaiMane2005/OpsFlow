@@ -19,16 +19,20 @@ export function formatDate(value, includeTime = false) {
   return value ? (includeTime ? fullDate : shortDate).format(new Date(value)) : '—'
 }
 
-export function personLabel(person, user, engineers, fallback) {
-  const id = typeof person === 'string' ? person : person?._id
-  if (!id) return fallback ?? 'Unassigned'
+export function personId(person) {
+  return typeof person === 'string' ? person : person?._id
+}
+
+export function personLabel(person, user, empty = 'Unknown user') {
+  if (person == null) return empty
+  const id = personId(person)
   if (id === user._id) return user.name + ' (you)'
-  return person?.name ?? engineers?.find((engineer) => engineer._id === id)?.name ?? fallback ?? id
+  return person.name || 'Unknown user'
 }
 
 export function incidentActions(incident, user) {
   const admin = user.role === 'ADMIN'
-  const canWork = admin || incident.assignedTo === user._id
+  const canWork = admin || personId(incident.assignedTo) === user._id
   return {
     assign: admin && incident.status !== 'CLOSED',
     start: canWork && incident.status === 'OPEN',

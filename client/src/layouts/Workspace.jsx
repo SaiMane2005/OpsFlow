@@ -10,6 +10,7 @@ const titles = {
   '/incidents': 'All Incidents',
   '/incidents/mine': 'My Incidents',
   '/incidents/new': 'Create Incident',
+  '/users': 'User Management',
 }
 
 export default function Workspace() {

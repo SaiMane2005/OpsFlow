@@ -7,7 +7,6 @@ import PageHeading from '../components/common/PageHeading'
 import { EmptyState, ErrorState, LoadingSkeleton } from '../components/common/States'
 import IncidentTable from '../components/incidents/IncidentTable'
 import Pagination from '../components/incidents/Pagination'
-import { useEngineers } from '../hooks/useEngineers'
 import { useResource } from '../hooks/useResource'
 import { severities, statuses } from '../utils/domain'
 
@@ -27,7 +26,6 @@ export default function IncidentListPage({ mine = false }) {
     sort: query.sort, page: query.page, limit: 10, assignedToMe: mine ? 'true' : undefined,
   }, signal), [query, mine])
   const list = useResource(pendingSearch ? null : fetchList)
-  const engineers = useEngineers(!mine)
   const filtered = Boolean(query.search || query.severity || query.status)
 
   function change(name, value) {
@@ -65,7 +63,7 @@ export default function IncidentListPage({ mine = false }) {
         {list.error && <ErrorState error={list.error} retry={list.reload} />}
         {list.data && <>
           {list.data.data.length > 0
-            ? <IncidentTable incidents={list.data.data} engineers={engineers.data} />
+            ? <IncidentTable incidents={list.data.data} />
             : <EmptyState icon={filtered ? SearchX : undefined}
               title={filtered ? 'No matching incidents' : mine ? 'No assigned incidents here' : 'No incidents on this page'}
               description={filtered ? 'Try a different search or clear your filters.' : undefined}>

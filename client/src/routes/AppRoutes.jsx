@@ -6,6 +6,7 @@ import DashboardPage from '../pages/DashboardPage'
 import ErrorPage from '../pages/ErrorPage'
 import IncidentDetailsPage from '../pages/IncidentDetailsPage'
 import IncidentListPage from '../pages/IncidentListPage'
+import UserManagementPage from '../pages/UserManagementPage'
 import { GuestRoute, ProtectedRoute } from './RouteGuards'
 
 export default function AppRoutes() {
@@ -23,6 +24,9 @@ export default function AppRoutes() {
           <Route path="incidents/mine" element={<IncidentListPage key="mine" mine />} />
           <Route path="incidents/new" element={<CreateIncidentPage />} />
           <Route path="incidents/:id" element={<IncidentDetailsPage />} />
+          <Route element={<ProtectedRoute role="ADMIN" />}>
+            <Route path="users" element={<UserManagementPage />} />
+          </Route>
         </Route>
       </Route>
       <Route path="unauthorized" element={<ErrorPage unauthorized />} />

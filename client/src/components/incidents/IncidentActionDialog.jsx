@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { errorMessage, errorStatus } from '../../api/client'
 import { updateIncident } from '../../api/resources'
 import { useToast } from '../../context/contexts'
+import { useEngineers } from '../../hooks/useEngineers'
+import { personId } from '../../utils/domain'
 import { contentError } from '../../utils/validation'
 import ConfirmationModal from '../common/ConfirmationModal'
 import { Select, Textarea } from '../common/Fields'
@@ -15,13 +17,16 @@ const actions = {
 }
 const nextStatus = { start: 'IN_PROGRESS', resolve: 'RESOLVED', close: 'CLOSED' }
 
-export default function IncidentActionDialog({ action, incident, engineers, onClose, onRefresh }) {
+export default function IncidentActionDialog({ action, incident, onClose, onRefresh }) {
   const notify = useToast()
   const request = useRef(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [fieldError, setFieldError] = useState('')
   const assigning = action === 'assign'
+  const engineers = useEngineers(assigning)
+  const assigneeId = personId(incident.assignedTo)
+  const selectedId = engineers.data?.some((person) => person._id === assigneeId) ? assigneeId : ''
   const resolving = action === 'resolve'
   const [title, description] = actions[action]
 
@@ -76,7 +81,7 @@ export default function IncidentActionDialog({ action, incident, engineers, onCl
       {assigning && (engineers.loading ? <LoadingSkeleton label="Loading engineers" count={1} /> :
         engineers.error ? <ErrorState error={engineers.error} retry={engineers.reload} /> :
         engineers.data?.length ? (
-          <Select label="Engineer" name="assignedTo" required defaultValue={incident.assignedTo || ''} error={fieldError}>
+          <Select label="Engineer" name="assignedTo" required defaultValue={selectedId} error={fieldError}>
             <option value="" disabled>Select an engineer</option>
             {engineers.data.map((person) => <option key={person._id} value={person._id}>{person.name} ({person.email})</option>)}
           </Select>

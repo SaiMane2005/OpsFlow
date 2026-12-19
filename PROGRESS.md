@@ -37,3 +37,31 @@ Run `npm run dev` for watch mode or `npm start`. To create an administrator, set
 
 - Incident details and assignment and status responses include only actor IDs and names. The timeline resolves legacy IDs when possible, keeps the current user's `(you)` label and displays `Unknown user` for missing or unresolvable actors.
 - All 24 backend tests passed, including regressions for engineer visibility of the assigning administrator's name, the exact actor field set, directory permissions, and missing actors. Frontend ESLint, production build and actor-label assertions passed.
+
+## Account approval and session security
+
+- Public registrations await review in the administrator-only User Management page. Approved engineers can sign in and receive incident assignments. Legacy accounts without a status are blocked from protected resources until reviewed or explicitly migrated.
+- Logout invalidates all sessions for the current account. Login limits apply per IP and per normalized email, with automatic expiry and in-memory state scoped to one server process. CORS grants browser access only to the configured origin.
+
+### Review and migrate trusted demo accounts
+
+Run from `server`, with the intended database already configured. Replace these example addresses with the exact, verified accounts you intend to preserve, including your existing administrator. Review the dry-run counts before applying.
+
+```powershell
+npm.cmd run migrate:approved-users -- admin@example.com engineer@example.com
+npm.cmd run migrate:approved-users -- --apply admin@example.com engineer@example.com
+```
+
+The dry run writes no data. Apply only approves allowlisted legacy accounts that lack a status. It leaves other records, roles and passwords as they are and refuses an allowlist with missing or ineligible entries. Restart the API and sign in again after rollout. The existing application database was not accessed for migration during verification.
+
+### Verification
+
+- All 32 backend tests passed using temporary MongoDB, including the dry-run and apply migration, approval and rejection, JWT expiry and logout invalidation, login limits, CORS, startup validation, reassignment permissions and blank resolution notes.
+- Frontend ESLint and the Vite 7 production build passed. Both dependency audits reported zero vulnerabilities.
+- Chrome smoke testing against a separate temporary database covered pending registration and sign-in denial, administrator approval and rejection, the engineer route guard, incident creation, assignment, activity actor labels and engineer resolution.
+
+## Incident user display names
+
+- Dashboard recent incidents, All Incidents, My Incidents, incident details and activity history use batched user references limited to `_id` and `name`. The administrator-only engineer directory is fetched only for assignment selection.
+- Reporter, assignee and activity labels preserve `(you)`, show `Unassigned` for empty assignments and show `Unknown user` for deleted or unresolvable references.
+- All 34 backend tests passed against temporary MongoDB, including reference shapes, directory permissions, missing users and fixed lookup counts. The three frontend reference tests, ESLint and the Vite 7 production build passed.

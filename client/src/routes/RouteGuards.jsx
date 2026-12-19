@@ -21,7 +21,7 @@ export function GuestRoute() {
   if (auth.loading || auth.error) return <SessionState error={auth.error} retry={auth.retry} />
   if (auth.user) {
     const from = location.state?.from
-    const destination = typeof from === 'string' && /^\/(dashboard|incidents)(\/|\?|$)/.test(from) ? from : '/dashboard'
+    const destination = typeof from === 'string' && /^\/(dashboard|incidents|users)(\/|\?|$)/.test(from) ? from : '/dashboard'
     return <Navigate replace to={destination} />
   }
   return <Outlet />

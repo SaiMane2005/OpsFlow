@@ -6,7 +6,6 @@ import { EmptyState, ErrorState, LoadingSkeleton } from '../components/common/St
 import Distribution from '../components/dashboard/Distribution'
 import StatCard from '../components/dashboard/StatCard'
 import IncidentTable from '../components/incidents/IncidentTable'
-import { useEngineers } from '../hooks/useEngineers'
 import { useResource } from '../hooks/useResource'
 import { severities, statuses } from '../utils/domain'
 
@@ -23,7 +22,6 @@ const statusKeys = { OPEN: 'open', IN_PROGRESS: 'inProgress', RESOLVED: 'resolve
 
 export default function DashboardPage() {
   const { data, error, loading, reload } = useResource(getStats)
-  const engineers = useEngineers()
   return (
     <>
       <PageHeading title="Dashboard" description="Monitor incident volume, severity, and ownership across services.">
@@ -49,7 +47,7 @@ export default function DashboardPage() {
             <Button kind="quiet" to="/incidents">View all incidents <ArrowRight size={16} /></Button>
           </div>
           {data.recentIncidents.length
-            ? <IncidentTable incidents={data.recentIncidents} engineers={engineers.data} label="Recent incidents" />
+            ? <IncidentTable incidents={data.recentIncidents} label="Recent incidents" />
             : <EmptyState title="No incidents yet" description="Reported incidents will appear here." />}
         </section>
       </>}
