@@ -15,6 +15,12 @@ export const errorHandler = (err, req, res, next) => {
   if (err instanceof AppError) {
     statusCode = err.statusCode;
     message = err.message;
+  } else if (err.name === "VersionError") {
+    statusCode = 409;
+    message = "Incident changed concurrently. Reload it before retrying.";
+  } else if (err.name === "MongoServerSelectionError" || err.name === "MongoNetworkError") {
+    statusCode = 503;
+    message = "Database is temporarily unavailable";
   } else {
     switch (err.type) {
       case "entity.parse.failed":
@@ -44,7 +50,7 @@ export const errorHandler = (err, req, res, next) => {
         break;
 
       default:
-        console.error("Unexpected error:", err);
+        console.error("Unexpected request error:", err.name);
     }
   }
 

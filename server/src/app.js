@@ -1,64 +1,32 @@
-import "dotenv/config";
-
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
 import cookieParser from "cookie-parser";
+import { readEnv } from "./config/env.js";
+import { notFound, errorHandler } from "./middleware/errorMiddleware.js";
+import apiRoutes from "./routes/api.js";
 
-import {
-  notFound,
-  errorHandler,
-} from "./middleware/errorMiddleware.js";
+export function createApp(config = readEnv(process.env, { requireDatabase: false })) {
+  const app = express();
+  app.disable("x-powered-by");
+  app.set("trust proxy", config.TRUST_PROXY_HOPS);
+  app.use(helmet());
 
-const app = express();
+  if (config.NODE_ENV === "development") app.use(morgan("dev"));
 
-const clientURL = process.env.CLIENT_URL?.trim();
+  app.use(cors({ origin: config.CLIENT_URL, credentials: true }));
+  app.use(express.json({ limit: "100kb" }));
+  app.use(express.urlencoded({ extended: false, limit: "100kb", parameterLimit: 100 }));
+  app.use(cookieParser());
 
-if (process.env.NODE_ENV === "production" && !clientURL) {
-  throw new Error("CLIENT_URL is required in production");
-}
-
-// Security headers
-app.use(helmet());
-
-// Request logging
-if (process.env.NODE_ENV === "development") {
-  app.use(morgan("dev"));
-}
-
-// CORS configuration
-app.use(
-  cors({
-    origin: clientURL || "http://localhost:5173",
-    credentials: true,
-  })
-);
-
-// Body parsers
-app.use(express.json({ limit: "100kb" }));
-
-app.use(
-  express.urlencoded({
-    extended: false,
-    limit: "100kb",
-    parameterLimit: 100,
-  })
-);
-
-// Cookie parsing
-app.use(cookieParser());
-
-// Health check
-app.get("/api/v1/health", (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: "OpsFlow API is running",
+  app.get("/api/v1/health", (_req, res) => {
+    res.status(200).json({ success: true, message: "OpsFlow API is running" });
   });
-});
+  app.use("/api/v1", apiRoutes(config));
+  app.use(notFound);
+  app.use(errorHandler);
+  return app;
+}
 
-// Error handling
-app.use(notFound);
-app.use(errorHandler);
-
-export default app;
+export default createApp();
