@@ -65,3 +65,15 @@ The dry run writes no data. Apply only approves allowlisted legacy accounts that
 - Dashboard recent incidents, All Incidents, My Incidents, incident details and activity history use batched user references limited to `_id` and `name`. The administrator-only engineer directory is fetched only for assignment selection.
 - Reporter, assignee and activity labels preserve `(you)`, show `Unassigned` for empty assignments and show `Unknown user` for deleted or unresolvable references.
 - All 34 backend tests passed against temporary MongoDB, including reference shapes, directory permissions, missing users and fixed lookup counts. The three frontend reference tests, ESLint and the Vite 7 production build passed.
+
+## Demonstration data
+
+From `server`, run `npm.cmd run seed:demo` after configuring:
+
+- `NODE_ENV=development` and a loopback `MONGODB_URI` with the explicit name of your development database, such as `mongodb://127.0.0.1:27017/opsflow`.
+- `DEMO_ADMIN_EMAIL` and `DEMO_ENGINEER_EMAIL` for the approved administrator and engineer to reuse. Optionally set `DEMO_SECOND_ENGINEER_EMAIL` to distribute assignments across two engineers.
+- For any configured email that does not already exist, also set its matching `_NAME` and `_PASSWORD` variables, for example `DEMO_ENGINEER_NAME` and `DEMO_ENGINEER_PASSWORD`. Use the normal registration password requirements. Put passwords in your local environment or untracked `.env`.
+
+The command inserts 15 incidents with all four severities and statuses, including dated assignments, resolutions and closures. Explicitly configured new demo accounts start approved. Repeat runs keep existing incident edits and account passwords. Pending and rejected accounts are refused. The command rejects non-development environments, remote MongoDB hosts and MongoDB system databases. It was not run against the existing application database.
+
+All 37 backend tests passed. The isolated seed test inserted 15 incidents on the first run and zero on the repeat, preserved an edited incident and the existing credentials, and verified lifecycle history, dashboard totals, filtering and pagination.

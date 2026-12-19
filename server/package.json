@@ -8,6 +8,7 @@
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
     "seed:admin": "node src/seedAdmin.js",
+    "seed:demo": "node src/seedDemo.js",
     "migrate:approved-users": "node src/migrateApprovedUsers.js"
   },
   "keywords": [],
