@@ -1,16 +1,7 @@
-# React + Vite
+# OpsFlow frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Start the API on `http://localhost:5000` first. See [the project setup](../PROGRESS.md) for backend configuration.
 
-Currently, two official plugins are available:
+From `client`, run `npm ci` and `npm run dev -- --port 5173 --strictPort`. Open `http://localhost:5173`. The default API base is `http://localhost:5000/api/v1`. To change it, copy [.env.example](.env.example) to `.env` and set `VITE_API_BASE_URL`. Set the backend's `CLIENT_URL` to the exact frontend origin and use the same site for the frontend and API so the browser can send the session cookie.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+Run `npm run lint` and `npm run build` to verify the client locally. The [API reference](../docs/api.md) documents the session, permissions, and incident lifecycle.

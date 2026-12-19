@@ -35,6 +35,8 @@ The path accepts the MongoDB `_id` or the public identifier `incidentId` in the 
 
 The status sequence is `OPEN → IN_PROGRESS → RESOLVED → CLOSED`. Resolution requires nonblank notes. Closed incidents are immutable. A competing write can return 409. Reload the incident before retrying. The full response includes `activityHistory`, whose entries carry `type`, `actor`, `at` and relevant status or assignee changes.
 
+Incident details and successful assignment or status updates return each activity `actor` as an object containing only `_id` and `name`, or `null` when the referenced user no longer exists. Incident creation returns the actor ID in its initial activity entry. The engineer directory remains administrator-only.
+
 ### List query
 
 | Query parameter | Accepted values |

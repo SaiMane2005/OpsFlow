@@ -184,7 +184,10 @@ describe("Incidents API", () => {
     expect(data.activityHistory).toMatchObject([{ type: "CREATED", actor: engineerId }]);
     await admin.get(`${api}/incidents/${data._id}`).expect(200);
     const detail = await engineer.get(`${api}/incidents/${data.incidentId}`).expect(200);
-    expect(detail.body.data).toEqual(data);
+    expect(detail.body.data).toEqual({
+      ...data,
+      activityHistory: [{ ...data.activityHistory[0], actor: { _id: engineerId, name: "Engineer" } }],
+    });
   });
 
   it("limits assignment to admins and requires an existing engineer", async () => {
@@ -195,8 +198,29 @@ describe("Incidents API", () => {
     await write(admin, "patch", path, { assignedTo: adminId }).expect(400);
     const assigned = await write(admin, "patch", path, { assignedTo: engineerId }).expect(200);
     expect(assigned.body.data.activityHistory.at(-1)).toMatchObject({
-      type: "ASSIGNED", actor: adminId, assignee: engineerId,
+      type: "ASSIGNED", assignee: engineerId,
     });
+    expect(assigned.body.data.activityHistory.at(-1).actor).toEqual({ _id: adminId, name: "Operator" });
+  });
+
+  it("exposes only the assigning administrator's ID and name to engineers", async () => {
+    const path = (await assignedIncident()).replace("/status", "");
+    await engineer.get(api + "/users").expect(403);
+    const { body: { data } } = await engineer.get(api + path).expect(200);
+    const assignment = data.activityHistory.find(({ type }) => type === "ASSIGNED");
+    expect(assignment.actor).toEqual({ _id: adminId, name: "Operator" });
+  });
+
+  it("returns a null actor for a missing user reference", async () => {
+    const { body: { data } } = await report().expect(201);
+    await Incident.updateOne({ _id: data._id }, {
+      $set: { "activityHistory.0.actor": new mongoose.Types.ObjectId() },
+    });
+    const path = `/incidents/${data._id}`;
+    const detail = await engineer.get(api + path).expect(200);
+    expect(detail.body.data.activityHistory[0].actor).toBeNull();
+    const updated = await write(admin, "patch", path + "/assign", { assignedTo: engineerId }).expect(200);
+    expect(updated.body.data.activityHistory[0].actor).toBeNull();
   });
 
   it("enforces lifecycle permissions, transition order, resolution notes and closure", async () => {
@@ -209,6 +233,7 @@ describe("Incidents API", () => {
     await write(engineer, "patch", base + "/status", { status: "RESOLVED" }).expect(400);
     const resolved = await write(engineer, "patch", base + "/status", { status: "RESOLVED", resolutionNotes: "Fixed" }).expect(200);
     expect(resolved.body.data.resolvedAt).toBeTruthy();
+    expect(resolved.body.data.activityHistory.at(-1).actor).toEqual({ _id: engineerId, name: "Engineer" });
     await write(engineer, "patch", base + "/status", { status: "CLOSED" }).expect(403);
     const closed = await write(admin, "patch", base + "/status", { status: "CLOSED" }).expect(200);
     expect(closed.body.data.closedAt).toBeTruthy();
