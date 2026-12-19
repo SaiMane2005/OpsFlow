@@ -73,6 +73,10 @@ OpsFlow gives the team one workspace to report impact, assign an engineer, track
 
 </details>
 
+### Application Screenshots
+
+[View all 8 application screenshots](docs/screenshots/)
+
 ## Technology stack
 
 | Area | Technologies and purpose |
